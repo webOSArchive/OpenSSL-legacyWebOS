@@ -274,19 +274,21 @@ static const TLS_GROUP_INFO nid_list[] = {
     {EVP_PKEY_X448, 224, TLS_CURVE_CUSTOM}, /* X448 (30) */
 };
 
+/*
+ * webOS CE: uncompressed only. RFC 8422 deprecated the compressed formats, no
+ * modern client offers them, and offering them marks a client as OpenSSL.
+ */
 static const unsigned char ecformats_default[] = {
-    TLSEXT_ECPOINTFORMAT_uncompressed,
-    TLSEXT_ECPOINTFORMAT_ansiX962_compressed_prime,
-    TLSEXT_ECPOINTFORMAT_ansiX962_compressed_char2
+    TLSEXT_ECPOINTFORMAT_uncompressed
 };
 
 /* The default curves */
+/* webOS CE: X25519, then the NIST curves by size; no X448, which no browser offers */
 static const uint16_t eccurves_default[] = {
     29,                      /* X25519 (29) */
     23,                      /* secp256r1 (23) */
-    30,                      /* X448 (30) */
-    25,                      /* secp521r1 (25) */
     24,                      /* secp384r1 (24) */
+    25,                      /* secp521r1 (25) */
 };
 
 static const uint16_t suiteb_curves[] = {
@@ -645,11 +647,7 @@ void tls1_get_formatlist(SSL *s, const unsigned char **pformats,
         *num_formats = s->ext.ecpointformats_len;
     } else {
         *pformats = ecformats_default;
-        /* For Suite B we don't support char2 fields */
-        if (tls1_suiteb(s))
-            *num_formats = sizeof(ecformats_default) - 1;
-        else
-            *num_formats = sizeof(ecformats_default);
+        *num_formats = sizeof(ecformats_default);
     }
 }
 
@@ -738,45 +736,27 @@ static int tls1_check_cert_param(SSL *s, X509 *x, int set_ee_md)
 #endif                          /* OPENSSL_NO_EC */
 
 /* Default sigalg schemes */
+/*
+ * webOS CE: the algorithms web PKI actually uses, strongest first within each
+ * family. OpenSSL's stock list (Ed25519/Ed448, RSA-PSS-PSS, SHA-224, DSA, GOST)
+ * describes no real browser and is what bot walls key on.
+ */
 static const uint16_t tls12_sigalgs[] = {
 #ifndef OPENSSL_NO_EC
     TLSEXT_SIGALG_ecdsa_secp256r1_sha256,
     TLSEXT_SIGALG_ecdsa_secp384r1_sha384,
     TLSEXT_SIGALG_ecdsa_secp521r1_sha512,
-    TLSEXT_SIGALG_ed25519,
-    TLSEXT_SIGALG_ed448,
 #endif
-
-    TLSEXT_SIGALG_rsa_pss_pss_sha256,
-    TLSEXT_SIGALG_rsa_pss_pss_sha384,
-    TLSEXT_SIGALG_rsa_pss_pss_sha512,
     TLSEXT_SIGALG_rsa_pss_rsae_sha256,
     TLSEXT_SIGALG_rsa_pss_rsae_sha384,
     TLSEXT_SIGALG_rsa_pss_rsae_sha512,
-
     TLSEXT_SIGALG_rsa_pkcs1_sha256,
     TLSEXT_SIGALG_rsa_pkcs1_sha384,
     TLSEXT_SIGALG_rsa_pkcs1_sha512,
-
 #ifndef OPENSSL_NO_EC
-    TLSEXT_SIGALG_ecdsa_sha224,
     TLSEXT_SIGALG_ecdsa_sha1,
 #endif
-    TLSEXT_SIGALG_rsa_pkcs1_sha224,
     TLSEXT_SIGALG_rsa_pkcs1_sha1,
-#ifndef OPENSSL_NO_DSA
-    TLSEXT_SIGALG_dsa_sha224,
-    TLSEXT_SIGALG_dsa_sha1,
-
-    TLSEXT_SIGALG_dsa_sha256,
-    TLSEXT_SIGALG_dsa_sha384,
-    TLSEXT_SIGALG_dsa_sha512,
-#endif
-#ifndef OPENSSL_NO_GOST
-    TLSEXT_SIGALG_gostr34102012_256_gostr34112012_256,
-    TLSEXT_SIGALG_gostr34102012_512_gostr34112012_512,
-    TLSEXT_SIGALG_gostr34102001_gostr3411,
-#endif
 };
 
 #ifndef OPENSSL_NO_EC

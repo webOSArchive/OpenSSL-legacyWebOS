@@ -3215,9 +3215,11 @@ SSL_CTX *SSL_CTX_new(const SSL_METHOD *meth)
 
     ssl_ctx_system_config(ret);
 
-    /* Palm/webOS-specific extension: set default CA path and cipher list */
+    /* Palm/webOS-specific extension: set default CA path and cipher list.
+     * webOS CE: the cipher list is the modern SSL_DEFAULT_CIPHER_LIST (ssl.h), no
+     * longer Palm's 2011 "ALL:!LOW:!EXP:!ADH:!IDEA:@STRENGTH". */
     SSL_CTX_load_verify_locations(ret, NULL, "/var/ssl/trustedcerts");
-    SSL_CTX_set_cipher_list(ret, "ALL:!LOW:!EXP:!ADH:!IDEA:@STRENGTH");
+    SSL_CTX_set_cipher_list(ret, SSL_DEFAULT_CIPHER_LIST);
 
     return ret;
  err:

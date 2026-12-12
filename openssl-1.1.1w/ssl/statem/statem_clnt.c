@@ -3737,7 +3737,8 @@ int ssl_cipher_list_to_bytes(SSL *s, STACK_OF(SSL_CIPHER) *sk, WPACKET *pkt)
 {
     int i;
     size_t totlen = 0, len, maxlen, maxverok = 0;
-    int empty_reneg_info_scsv = !s->renegotiate;
+    /* webOS CE: signal secure renegotiation with the RFC 5746 extension, not the SCSV */
+    int empty_reneg_info_scsv = 0;
 
     /* Set disabled masks for this session */
     if (!ssl_set_client_disabled(s)) {
