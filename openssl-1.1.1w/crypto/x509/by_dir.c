@@ -324,6 +324,30 @@ static int get_cert_by_subject(X509_LOOKUP *xl, X509_LOOKUP_TYPE type,
             k++;
         }
 
+#if !defined(OPENSSL_NO_MD5) && !defined(OPENSSL_NO_POSIX_IO)
+        /*
+         * webOS: the device's certificate tools (the Certificate Manager's
+         * addcertificate, the stock trust stores) link certificates under the
+         * OpenSSL 0.9.8 subject hash, which 1.0.0 changed. Look under that
+         * name too, so a certificate the user installed is found. Only for
+         * certificates; CRLs keep the usual lookup.
+         */
+        if (type == X509_LU_X509) {
+            unsigned long ho = X509_NAME_hash_old(name);
+            int ko;
+
+            for (ko = 0; ho != h; ko++) {
+                struct stat st;
+
+                BIO_snprintf(b->data, b->max, "%s/%08lx.%d", ent->dir, ho, ko);
+                if (stat(b->data, &st) < 0)
+                    break;
+                if (X509_load_cert_file(xl, b->data, ent->dir_type) == 0)
+                    break;
+            }
+        }
+#endif
+
         /*
          * we have added it to the cache so now pull it out again
          */
