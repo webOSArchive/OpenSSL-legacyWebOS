@@ -1135,7 +1135,9 @@ elif cp -f "$ESP" "$ES.new" && chmod 755 "$ES.new" && mv -f "$ES.new" "$ES"; the
         echo "luna-tls13: env-scrub library refreshed."
     else
         mkdir -p /var/luna 2>/dev/null
-        [ -f /var/luna/LunaSysMgr.tls13-orig ] || cp -p "$L" /var/luna/LunaSysMgr.tls13-orig
+        # never save an already-patched launcher as the "original": with no backup, prerm
+        # strips our lines instead, which does get back to stock.
+        [ -f /var/luna/LunaSysMgr.tls13-orig ] || grep -q 'ssl11/libssl_compat.so' "$L" || cp -p "$L" /var/luna/LunaSysMgr.tls13-orig
         awk '/export LD_PRELOAD="/ { sub(/"[ \t]*$/, " /usr/lib/libluna_tls13_env.so\"") } { print }' \
             "$L" > /tmp/lsm.es.$$ && [ -s /tmp/lsm.es.$$ ] && cat /tmp/lsm.es.$$ > "$L"
         rm -f /tmp/lsm.es.$$
