@@ -216,6 +216,18 @@ IMAP+SMTP (Fastmail, TLS 1.3), and Gmail IMAP/POP/SMTP (TLS 1.2, see the ECDSA b
 - **Don't "fix" a Go by re-adding a board-specific package** — that is exactly what was removed. The
   earlier print-dialog bug was 3.0.4-vs-3.0.5 vtable skew (`opal-touchpad-go-vtable-print-bug` memory),
   and doctoring to 3.0.5 is the fix.
+- **OPEN (paused 2026-08-29), and NOT ours: PDK games on a Go freeze Luna or run audio-only.**
+  Reported by community members against our TLS updates; ruled out on the user's Go by A/B, each run
+  with a verified-alive baseline (`applicationManager/listLaunchPoints` answering) taken BEFORE the
+  launch. Same failure with: LunaCE + patched launcher; LunaCE + **stock** launcher; **stock 3.0.5
+  LunaSysMgr** + patched launcher; and stock LunaSysMgr + stock launcher + **stock setcpushares/media
+  helpers** + Atlas parked. The PDK child was clean every time (`ssl11 maps: 0`, env = exactly
+  `LD_PRELOAD=libpvrtc.so` + app-dir `LD_LIBRARY_PATH`) — our wrapper only ever removes `LD_BIND_NOW`,
+  which stock never sets, so the child sees a stock environment either way. The app draws fine (Keen
+  logs `VidDrv_SetFullscreen: webOS 1024x768`, SDL+sound up, holds `/var/palm/jail/<app>/dev/fb1`); the
+  picture never reaches the screen. **No known-good PDK baseline was ever established on that Go** —
+  establish one before treating this as a regression. Details + method notes in the
+  `opal-go-pdk-freeze-not-tls` memory. **Don't re-run this from scratch when it next comes up.**
 
 ## Committed-artifact drift — both resolved 2026-08-04 (keep the toolchain rule)
 Both drifts found by the `phone` work are gone: all four `ipks/tablet/` ipks were rebuilt during the
@@ -234,11 +246,21 @@ payload byte-identical, verified by unpack-and-diff).
 - **`/usr/bin/curl` default CA path** doesn't exist on-device → the curl wrapper sets `CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt`. A **current CA bundle** (e.g. `com.palm.rootcertsupdate`) is required for cert validation everywhere.
 - **`luna-tls13` requires `browser-tls13`'s `/usr/lib/ssl11`** (its postinst refuses to patch otherwise → can't brick on wrong order). On removal, take `luna-tls13` out **before** `browser-tls13`.
 - **The LunaSysMgr launcher env leaks into EVERY child it spawns — budget a scrub for each spawn path when touching those exports.** `LD_PRELOAD`/`LD_LIBRARY_PATH`/`LD_BIND_NOW` in `/etc/event.d/LunaSysMgr` are inherited by media workers, PDK app launches, App-Manager `ipkg` children, and anything else LunaSysMgr fork+execs. Victims so far, ALL fixed with static env-scrub wrappers: media-pipeline (1.1.1), PDK apps on 3.0.5 via `setcpushares-pdk` (1.1.2), App-Manager installs/removes via `setcpushares-task` (1.1.3 on 3.0.5, 1.1.4 on 2.x), PDK apps on 2.x via `jailer` (1.1.4). Before adding/changing a launcher export, enumerate the children and decide per-path: needs it, tolerates it, or needs a scrub. **And enumerate them PER FAMILY** — the helper that owns a path on 3.0.5 may not exist on 2.x (no `setcpushares-pdk` there; `jailer` is the PDK path), so "3.x-only" is a claim to verify with a tracer, not to assume.
+- **LunaCE (pre-`abbb046`) leaks a PDK app's loader env into sysmgr ITSELF, and our `LD_BIND_NOW=1` is
+  what makes that fatal.** `IpcServer::launchNativeProcess()` sets `LD_LIBRARY_PATH` + `LD_PRELOAD=libpvrtc.so`
+  into LunaSysMgr's OWN environment so the forked child inherits them, then only takes `LD_LIBRARY_PATH`
+  back — with `unsetenv()`, which DROPS sysmgr's `/usr/lib/ssl11` instead of restoring it — and leaves
+  `LD_PRELOAD` set for good. Two consequences: (a) with our eager binding every later sysmgr child dies at
+  exec 127 (`sh`, `rm`, `ipkg` → failed App-Manager installs/removes) until the next Luna restart, which our
+  per-spawn wrappers CANNOT fix because they only cover the `setcpushares` paths; (b) app-WebKit TLS silently
+  degrades after the first PDK launch, because sysmgr loses the ssl11 lib path. Fixed upstream in
+  `~/Projects/LunaCE` `abbb046` (2026-08-28, `EnvVarSaver`) — devices on older LunaCE builds still have it.
+  Diagnosing a launcher-env report on a LunaCE box: check the LunaSysMgr build date first.
 - **`LD_PRELOAD=libpvrtc.so` in a sysmgr-composed child env is NOT LunaCE-specific** — stock webOS 2.2.4 sysmgr does it too (traced on a Pre 3, for BOTH the `jailer` PDK launch and the `setcpushares-task` install spawn). Any leaked `LD_BIND_NOW=1` is therefore fatal on the phones as well. **Test the launcher-env matrix on LunaCE, not just stock Luna.** LunaCE's LunaSysMgr builds its *own* PDK child env (`LD_PRELOAD=libpvrtc.so`, app-dir `LD_LIBRARY_PATH`, Qt vars) while passing other vars through — `libpvrtc.so` has lazily-unresolved `NApp_*` symbols, so a passed-through `LD_BIND_NOW=1` kills `/bin/sh` at exec (exit 127) before any script runs. "Works on stock" says nothing about LunaCE. Also: the child env ≠ LunaSysMgr's `/proc/<pid>/environ` — LunaCE composes it at spawn time; to see the real child env, swap in a static tracer binary as the spawn target and dump argv/env.
 - **Env-scrub wrappers MUST be static ELF binaries** (`media-pipeline-wrap.c`, `setcpushares-pdk-wrap.c`). A shell-script scrub cannot outrun an environment that kills `/bin/sh` itself, and ld.so consumes `LD_*` before any script line runs.
 - **`childProcessDied ... status 32512` = exit 127 = death at exec/ld.so, before `main()`.** First suspects: inherited `LD_*` env (preload with unresolvable symbols + `LD_BIND_NOW`, missing preload dep), then bad interpreter/path. Reproduce with `env -i <suspect vars> /bin/sh -c 'echo ok'` on-device before theorizing.
 - **A freshly rebuilt ipk is byte-different but content-identical** (tar member mtimes; back-to-back builds can even be byte-identical). Don't commit a rebuild artifact as if it were a change — unpack and diff contents (`ar x`, `tar xzf`, `diff -r`) when git flags an ipk you didn't mean to touch.
-- **On-device debug quirks:** this TouchPad's `luna-send` needs `-i` (with `-n 1` it exits 0 printing *nothing* — looks like a dead bus when the bus is fine); jailed PDK processes don't show up in busybox `ps | grep` from a novacom shell — use `pidof` or `/proc/*/comm`.
+- **On-device debug quirks:** this TouchPad's `luna-send` needs `-i` (with `-n 1` it exits 0 printing *nothing* — looks like a dead bus when the bus is fine); jailed PDK processes don't show up in busybox `ps | grep` from a novacom shell — scan **`/proc/*/cmdline`**. (`/proc/*/comm` is NOT reliable for them: on both a Pre 3 and a Go a running jailed app was invisible to a `comm` scan and found only via `cmdline`; `pidof <binary>` works too.) Also: an on-device script keeps running after a novacom timeout, so a timed-out run can still launch an app and wedge the UI behind your back.
 
 ## Key facts / values
 - Stock `BrowserServer` md5 `0786bdf698220aa82a90838e30355c9f`; RPATH'd build `a56bf4febbb961ce5249ed78caa0bf33`.
