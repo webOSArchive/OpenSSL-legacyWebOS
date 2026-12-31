@@ -11,6 +11,25 @@ Modern TLS 1.2/1.3 (OpenSSL 1.1.1w + curl 7.88.1) for the 2011 HP TouchPad
 ## Status — App-Manager install fix (luna-tls13 1.1.3)
 - **DONE, proven on hardware.** LunaSysMgr's App-Manager install/remove path (Preware `installSvc`/`replaceSvc`, WOSQI) died of the same env leak under LunaCE (`util_ipkgInstallDone … 127`), and because `com.palm.appinstaller` then drops its connection the caller's subscription never returns — so **Preware WEDGES** ("stuck IPKG lock"). Root cause pinned on hardware: LunaSysMgr runs the install as `setcpushares-task ApplicationInstallerUtility -c install …`; `setcpushares-task` is a `/bin/sh` script, the LunaCE install-child env is composed with `LD_PRELOAD=libpvrtc.so`, and our leaked `LD_BIND_NOW=1` forces eager binding of libpvrtc's undefined `NApp_*` → `/bin/sh` dies at exec (127). **Fix:** a static env-scrub wrapper AS `/usr/sbin/setcpushares-task` (stock script → `.real`) — the SAME shape as `setcpushares-pdk`, just a DIFFERENT cpu-shares helper (pdk = app launch, task = install). The earlier "can't be wrapped from outside" claim was WRONG — the wrappable choke point is `setcpushares-task`, not the transient `/bin/sh -c`. Validated on hardware: composed env `{LD_BIND_NOW=1, LD_PRELOAD=libpvrtc.so}` → wrapper → install runs to **SUCCESS**; upgrade path (1.1.2→1.1.3, launcher already patched), idempotent re-run, and prerm restore all pass. Wrapper block runs BEFORE the launcher "already patched" short-circuit so upgrades get it. Diagnose a wedge: the stuck proc is `luna-send … appinstaller/installNoVerify` blocked in `poll_schedule_timeout`; `grep util_ipkgInstallDone.*127 /var/log/messages`.
 - **Restart caveat (cosmetic, one-time):** right after installing/upgrading to 1.1.3, the FIRST uninstall-from-launcher may leave a grayed-out `?` placeholder icon in the launcher until Luna is restarted. This is stale in-memory state in the still-running LunaSysMgr (its ApplicationManager/subscriptions were composed before the wrapper existed), NOT a bug in the remove path — a Luna restart clears it and subsequent uninstalls are clean. It's just the already-required "reboot after luna-tls13" step surfacing. Only investigate the remove-completion → launcher-refresh notification if a grayed `?` icon recurs on a fresh uninstall *after* a restart.
+  **CORRECTION (1.1.5): on webOS 2.2.4 this was NOT cosmetic -- see the 1.1.5 section. The app is still
+  installed. The same mechanism has not been checked on 3.0.5.**
+
+## Status — webOS 2.x app removal fix (luna-tls13-phone 1.1.5)
+- **Proven on hardware (HP Pre 3 and HP Veer, 2.2.4).** Upgrade from 1.1.4 on both;
+  uninstall-to-stock and fresh install on both. After any PDK app had run, removing an app left a
+  warning-triangle icon in the launcher and the app came back after a Luna restart.
+- **Root cause:** stock `IpcServer::launchNativeProcess()` calls `setenv("LD_PRELOAD","libpvrtc.so")` in
+  LunaSysMgr itself before `fork()`, then unsets only `LD_LIBRARY_PATH`. That stays set until Luna restarts.
+  `ApplicationInstaller::lunasvcRemove()` drops the app from the launcher, then runs `ipkg ... remove` directly
+  (`g_spawn_async`, NULL envp), NOT via `setcpushares-task`. With our leaked `LD_BIND_NOW=1` that ipkg dies at
+  load (127). `system()` and the other `g_spawn_*` calls (jail delete, pmPreRemove, app sizes) die the same way.
+- **Fix:** `luna-env-scrub.c`, preloaded into LunaSysMgr as `/usr/lib/libluna_tls13_env.so`. Its constructor
+  removes our `LD_*` additions after ld.so has used them, so every child gets the stock env. The
+  `jailer`/`setcpushares-task` wrappers stay as a second layer.
+- **Version guard:** the postinst now refuses anything but webOS 2.2.4 (before, only browser-tls13 checked).
+- **Quick check:** `luna-send -n 1 palm://com.palm.appinstaller/getUserInstalledAppSizes '{}'` returns an empty
+  `apps` list when LunaSysMgr is in the broken state.
+- **Not tested:** Pre 2, HTTPS from inside an app.
 
 ## Status — webOS 2.x phone PDK + install fix (luna-tls13 1.1.4)
 - **DONE, proven on hardware (HP Pre 3, mantaray 2.2.4).** PDK ("Linux binary") apps would not start on a
