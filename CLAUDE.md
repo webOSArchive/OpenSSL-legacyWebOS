@@ -83,7 +83,7 @@ Modern TLS 1.2/1.3 (OpenSSL 1.1.1w + curl 7.88.1) for the 2011 HP TouchPad
 2. `luna-tls13` — patches the `LunaSysMgr` upstart launcher → app WebKit (Mojo/Enyo XHR) on TLS 1.3, **+ the env-scrub wrappers that family's spawn paths need: webOS 3.0.5 gets `media-pipeline` (v1.1.1, media), `setcpushares-pdk` (v1.1.2, PDK launch) and `setcpushares-task` (v1.1.3, App-Manager installs); webOS 2.x gets `jailer` (v1.1.4, PDK launch — 2.x has no setcpushares-pdk) and `setcpushares-task` (v1.1.4, same install break)** (see Key facts). **Needs #1; reboot after.**
 3. `curl-tls13` — modern `/usr/bin/curl11` + `/usr/bin/curl` (stock backed up).
 4. `ntpdate-sync` — NTP clock sync.
-- `downloadmgr-tls13` — RPATH'd `/usr/bin/LunaDownloadMgr` → Download Manager (downloads + uploads) on TLS 1.3; ships libcurl into `/usr/lib/ssl11dl`. **Needs `browser-tls13`; remove before it. No reboot.** (See Status section above.)
+- `downloadmgr-tls13` — RPATH'd `/usr/bin/LunaDownloadMgr` → Download Manager (downloads + uploads) on TLS 1.3; ships libcurl into `/usr/lib/ssl11dl`. **Needs `browser-tls13`; remove before it. Reboot after** — the scripts must never restart `LunaDownloadMgr` (it aborts Preware's `ipkgservice` mid-batch). Phones: 1.0.1. TouchPad: 1.1.1 in `build-ipks.sh` only, deliberately unreleased (TouchPads update by system OTA); `ipks/tablet/` stays at 1.1.0, which still restarts. (See Status section above.)
 
 ## Mail TLS — `mail-tls13` (5th package; **EAS + IMAP + SMTP all working & hardware-proven**, v1.3.2)
 Goal: the stock Email app's native transports `mojomail-{eas,imap,pop,smtp}` reach modern

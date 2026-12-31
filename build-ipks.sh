@@ -308,8 +308,9 @@ LUNAVER_PHONE="1.1.5"  # luna-tls13 on webOS 2.x: 1.1.5 preloads libluna_tls13_e
 LUNAVER="1.1.4"  # luna-tls13: 1.1.4 (webOS 2.x): ship a /usr/bin/jailer env-scrub wrapper so PDK ("Linux binary") apps launch again on the phones. webOS 2.x has NO setcpushares-pdk -- LunaSysMgr launches PDK apps straight through jailer and composes the child env with LD_PRELOAD=libpvrtc.so, passing our leaked LD_BIND_NOW=1 through; eager binding makes libpvrtc's undefined NApp_* fatal, so jailer dies at exec (127) before the jail is built and the app binary is never run (applicationManager/launch still returns a processId -- the death is in the child). Hardware-proven on a Pre 3 (mantaray 2.2.4): the composed env kills jailer, the same env minus LD_BIND_NOW launches the app, and the wrapper restores launching under the full TLS stack. Same fix shape as the 3.x wrappers, different spawn helper (3.x reaches jailer via setcpushares-pdk, which already scrubs, so 3.x needs no jailer wrapper). ALSO un-gates the existing setcpushares-task wrapper to webOS 2.x: tracing the real spawn on a Pre 3 showed the App-Manager install path there is composed with the SAME {LD_PRELOAD=libpvrtc.so + leaked LD_BIND_NOW=1} env as on LunaCE, so /bin/sh dies at exec and App-Manager installs (WOSQI, Preware installSvc) fail with FAILED_IPKG_INSTALL -- terminal rather than the 3.0.5 wedge, but equally ours. Preware's default installCli path (ipkgservice, clean env) was never affected, which is why this went unnoticed. 3.x behaviour is byte-unchanged; only the fam gate moved. 1.1.3: ship a setcpushares-task env-scrub wrapper so App-Manager installs/removes (Preware installSvc/replaceSvc, WOSQI) work again. LunaSysMgr drives them via `setcpushares-task ApplicationInstallerUtility -c install ...`; setcpushares-task is a /bin/sh script, and on LunaCE the install child's env is composed with LD_PRELOAD=libpvrtc.so while our leaked LD_BIND_NOW=1 forces eager binding of libpvrtc's undefined NApp_* -> /bin/sh dies at exec (exit 127/status 32512), the install FAILS, com.palm.appinstaller drops the connection, and Preware's luna-send blocks forever ("stuck IPKG lock"/wedge). Same fix shape as setcpushares-pdk (a DIFFERENT cpu-shares helper -- pdk=app launch, task=install): static wrapper installed AS setcpushares-task (stock script -> .real) strips the tls13 additions (LD_BIND_NOW + ssl11 preload/libpath) and execs the real script; scrubbed env propagates to the whole install subtree. Hardware-proven: composed env {LD_BIND_NOW=1, LD_PRELOAD=libpvrtc.so}, wrapper -> install runs to SUCCESS. 1.1.2: ship a setcpushares-pdk env-scrub wrapper so PDK apps (QupZilla / the nizovn Qt5-glibc stack) launch again. Every PDK app is spawned by LunaSysMgr through /usr/sbin/setcpushares-pdk and inherits the launcher ssl11 env; under LunaCE the leaked LD_BIND_NOW=1 is FATAL (LunaCE PDK child env preloads libpvrtc.so, whose lazily-unresolved NApp_* symbols become eager-bind errors -> /bin/sh dies at exec, exit 127, app never starts), and under stock Luna the leaked libssl_compat.so LD_PRELOAD crashes nizovn-glibc apps. The wrapper (installed AS setcpushares-pdk, stock script moved to .real) strips ONLY the tls13 additions and execs the real script; static ELF because a shell scrub cannot outrun an env that kills /bin/sh itself. luna-tls13: app WebKit (LunaSysMgr/WebAppMgr) -> ssl11; needs browser-tls13. 1.1.1: ship a media-pipeline env-scrub wrapper so HTML5 media (Pandora/Plex/drPodder AND stock Music) plays RELIABLY. The forked media worker inherits WebAppMgr's ssl11 env but never needed OpenSSL (local files; http via libsoup->gnutls), and that inherited stack corrupts its teardown -> media wedged after ~1 song (next worker dies at init, play goes no-op until a Luna restart). The wrapper (installed AS /usr/bin/media-pipeline) restores the stock env and execs the real binary, moved to .real and given its own LS2 role. SUPERSEDES 1.1.0's LD_BIND_NOW-only fix, which only unmasked this deeper wedge. Wrapper install is independent of the launcher patch, so it also fixes 1.1.0 installs on upgrade. 1.1.0: + LD_BIND_NOW=1 (first-worker lazy-binding crash across the 0.9.8->1.1 shim).
 MAILVER="1.3.2"  # mail-tls13: mojomail (EAS/IMAP/POP/SMTP) -> purpose-built libcurl (vs OpenSSL 1.1, CA bundle baked in) + OWN superset shim + ssl11 + LD_BIND_NOW launchers; needs browser-tls13 installed + curl-mail/ (see BUILDING.md). 1.3.2: Gmail (and any ECDSA-leaf server) IMAP/POP fix -- libpalmsocket (0.9.8-built, on 1.1 via our shim) mis-verifies ECDSA leaf certs as "self signed" (X509_V_ERR=18 -> err 4010); ship /usr/lib/ssl11mail/mailssl.cnf + inject OPENSSL_CONF into the imap/pop/smtp launchers to force TLS 1.2 + RSA cert (keeps full validation; eas untouched -- it verifies via libcurl). Upgrade-safe: injects OPENSSL_CONF even on launchers a prior mail-tls13 already patched. 1.3.1: split the mojomail-imap tag patch out into its own org.webosinternals.mojomail-imap-tagfix package (take-or-leave). 1.3.0: full EAS+IMAP+SMTP proven (LD_BIND_NOW eager binding fixes intermittent ld.so SIGSEGV). 1.2.0: EAS (shim CONF_modules_free + SSL_CTX_get_ex_new_index; libcurl --with-ca-bundle)
 IMAPTAGVER="1.0.0"  # mojomail-imap-tagfix: standalone 1-byte patch of /usr/bin/mojomail-imap IMAP tag prefix ~A->AA so strict servers (Fastmail) accept it (see mojomail-changes.md). Independent of the TLS stack; take-or-leave.
-DOWNVER_PHONE="1.0.1"  # downloadmgr-tls13 on webOS 2.x: 1.0.1 never restarts LunaDownloadMgr from the package scripts -- killing it mid-batch aborts Preware's ipkgservice (LSMessageReply assert) and can stop a roll-up halfway. The new binary takes effect at the reboot the feed requests. Mirrors the 1.0.1 published in the Preware feed. 3.x stays on DOWNVER (which still restarts).
-DOWNVER="1.1.0"  # downloadmgr-tls13: route the system Download Manager (/usr/bin/LunaDownloadMgr) through modern TLS. LunaDownloadMgr does ALL its HTTP(S) via libcurl and links NO OpenSSL directly, so an RPATH (/usr/lib/ssl11dl:/usr/lib/ssl11) onto a modern libcurl (the mail 7.61.1 build: OpenSSL 1.1.1w + c-ares + baked CA bundle) modernizes both downloads AND uploads. Plus ONE one-byte code patch that is mandatory on modern libcurl: cbIdleSourceGlibcurlCleanup() destroys and recreates the curl *multi* handle at runtime whenever the transfer list empties, which SIGSEGVs in curl_multi_remove_handle on a stale multi->msglist once off libcurl 7.21.7 (28 crashes/60 iterations, hardware-proven; 0 after). See downloadmgr-tls13/patch-glibcurl-restart.py. The baked ca-bundle makes cert validation succeed despite the daemon's hard-coded CURLOPT_CAPATH=/var/ssl/trustedcerts (which is 0.9.8-hashed and invisible to OpenSSL 1.1). Hardware-proven: download negotiates TLS 1.3, Let's Encrypt/modern certs validate, multipart upload 200. Arbitrary request headers on downloads (Authorization/Bearer JWT, X-Auth-Token) work via the cookieHeader multi-line convention (see downloadmgr-tls13/README.md); uploads already take a native customHttpHeaders array. Needs browser-tls13 (provides /usr/lib/ssl11 OpenSSL).
+DOWNVER_PHONE="1.0.1"  # downloadmgr-tls13 on webOS 2.x: 1.0.1 never restarts LunaDownloadMgr from the package scripts -- killing it mid-batch aborts Preware's ipkgservice (LSMessageReply assert) and can stop a roll-up halfway. The new binary takes effect at the reboot the feed requests. Mirrors the 1.0.1 published in the Preware feed.
+DOWNVER_PREBUILT="1.1.0"  # the 3.x ipk committed in ipks/tablet/, which prebuilt_rpath() reuses when there is no stock binary. Update when a newer one is committed.
+DOWNVER="1.1.1"  # downloadmgr-tls13 (3.x): 1.1.1 UNRELEASED (TouchPads now update by system OTA; ipks/tablet/ stays at 1.1.0): same no-restart scripts as the phones' 1.0.1, so it needs a REBOOT -- a feed entry must request one. 1.1.0: route the system Download Manager (/usr/bin/LunaDownloadMgr) through modern TLS. LunaDownloadMgr does ALL its HTTP(S) via libcurl and links NO OpenSSL directly, so an RPATH (/usr/lib/ssl11dl:/usr/lib/ssl11) onto a modern libcurl (the mail 7.61.1 build: OpenSSL 1.1.1w + c-ares + baked CA bundle) modernizes both downloads AND uploads. Plus ONE one-byte code patch that is mandatory on modern libcurl: cbIdleSourceGlibcurlCleanup() destroys and recreates the curl *multi* handle at runtime whenever the transfer list empties, which SIGSEGVs in curl_multi_remove_handle on a stale multi->msglist once off libcurl 7.21.7 (28 crashes/60 iterations, hardware-proven; 0 after). See downloadmgr-tls13/patch-glibcurl-restart.py. The baked ca-bundle makes cert validation succeed despite the daemon's hard-coded CURLOPT_CAPATH=/var/ssl/trustedcerts (which is 0.9.8-hashed and invisible to OpenSSL 1.1). Hardware-proven: download negotiates TLS 1.3, Let's Encrypt/modern certs validate, multipart upload 200. Arbitrary request headers on downloads (Authorization/Bearer JWT, X-Auth-Token) work via the cookieHeader multi-line convention (see downloadmgr-tls13/README.md); uploads already take a native customHttpHeaders array. Needs browser-tls13 (provides /usr/lib/ssl11 OpenSSL).
 # browser-tls13 / downloadmgr-tls13 stock binaries + md5s are now per-device (see the
 # registry above: dev_bs_md5 / dev_dlmgr_md5, resolved by browserserver_for / downloadmgr_for
 # from devices/<dev>/{BrowserServer,LunaDownloadMgr}.bin).
@@ -1641,7 +1642,8 @@ sfx="$(tgt_suffix "$dev")"; boards="$(tgt_boards "$dev")"
 ID7="org.webosinternals.downloadmgr-tls13$sfx"
 PRODUCT="$(dev_product "$dev")"
 fam="$(dev_webos "$dev")"
-DV="$DOWNVER"; if [ "$fam" = 2 ]; then DV="$DOWNVER_PHONE"; fi
+DV="$DOWNVER"; DVPRE="$DOWNVER_PREBUILT"; DL_REBOOT="REBOOT after install or removal."
+if [ "$fam" = 2 ]; then DV="$DOWNVER_PHONE"; DVPRE="$DV"; DL_REBOOT="No reboot needed."; fi   # phone wording as released in 1.0.1
 B7="$OUT/_b_dlmgr_$dev"; rm -rf "$B7"; APPDIR7="$B7/data/usr/palm/applications/$ID7"; F7="$APPDIR7/files"
 mkdir -p "$B7/control" "$F7/ssl11dl"
 # One RPATH'd LunaDownloadMgr per bundled board (flat name for a single-board target,
@@ -1650,7 +1652,7 @@ DL_CASES=""; staged7=""
 for b in $boards; do
   dl="$(downloadmgr_for "$b")" || dl=""
   pre=""
-  [ -z "$dl" ] && { pre="$(prebuilt_rpath "$b" downloadmgr-tls13 "$DV" LunaDownloadMgr.rpath)" || pre=""; }
+  [ -z "$dl" ] && { pre="$(prebuilt_rpath "$b" downloadmgr-tls13 "$DVPRE" LunaDownloadMgr.rpath)" || pre=""; }
   if [ -z "$dl" ] && [ -z "$pre" ]; then
     echo "  downloadmgr-tls13$sfx: SKIP board $b -- no stock LunaDownloadMgr (devices/$b/LunaDownloadMgr.bin) and no prebuilt ipks/$(tgt_outdir "$b")/ ipk to reuse"
     continue
@@ -1719,7 +1721,7 @@ Description: Modern TLS 1.2/1.3 for the webOS Download Manager on $PRODUCT (down
 Section: System
 Priority: optional
 Depends: org.webosinternals.browser-tls13$sfx
-Source: { "Type":"Application", "Feed":"WebOS Internals", "Category":"System", "Title":"Download Manager TLS 1.3 ($dev)", "FullDescription":"Routes the system Download Manager (com.palm.downloadmanager / /usr/bin/LunaDownloadMgr) on $PRODUCT through modern TLS so background downloads AND uploads reach today's HTTPS servers. LunaDownloadMgr does all its transfers via libcurl and links no OpenSSL directly, $DL_HOW The baked CA bundle is required because the daemon hard-codes an OpenSSL-0.9.8-hashed CAPATH that OpenSSL 1.1 cannot read. On the TouchPad this is hardware-proven (downloads negotiate TLS 1.3, modern/Let's Encrypt certificates validate, multipart uploads return 200). Bonus: downloads can now send arbitrary request headers (Authorization: Bearer <JWT>, X-Auth-Token, ...) via the cookieHeader multi-line convention (uploads already accept a customHttpHeaders array). REQUIRES org.webosinternals.browser-tls13 (provides /usr/lib/ssl11 OpenSSL); a current /etc/ssl/certs/ca-certificates.crt (e.g. com.palm.rootcertsupdate) and a correct clock (org.webosinternals.ntpdate-sync) are needed for cert validation. Remove this BEFORE browser-tls13. No reboot needed.", "License":"OpenSSL/curl" }
+Source: { "Type":"Application", "Feed":"WebOS Internals", "Category":"System", "Title":"Download Manager TLS 1.3 ($dev)", "FullDescription":"Routes the system Download Manager (com.palm.downloadmanager / /usr/bin/LunaDownloadMgr) on $PRODUCT through modern TLS so background downloads AND uploads reach today's HTTPS servers. LunaDownloadMgr does all its transfers via libcurl and links no OpenSSL directly, $DL_HOW The baked CA bundle is required because the daemon hard-codes an OpenSSL-0.9.8-hashed CAPATH that OpenSSL 1.1 cannot read. On the TouchPad this is hardware-proven (downloads negotiate TLS 1.3, modern/Let's Encrypt certificates validate, multipart uploads return 200). Bonus: downloads can now send arbitrary request headers (Authorization: Bearer <JWT>, X-Auth-Token, ...) via the cookieHeader multi-line convention (uploads already accept a customHttpHeaders array). REQUIRES org.webosinternals.browser-tls13 (provides /usr/lib/ssl11 OpenSSL); a current /etc/ssl/certs/ca-certificates.crt (e.g. com.palm.rootcertsupdate) and a correct clock (org.webosinternals.ntpdate-sync) are needed for cert validation. Remove this BEFORE browser-tls13. $DL_REBOOT", "License":"OpenSSL/curl" }
 EOF
 
 printf '#!/bin/sh\n' > "$B7/control/postinst"
@@ -1849,8 +1851,10 @@ if [ ! -f /var/luna/LunaDownloadMgr.tls13-orig ] && [ -f /usr/bin/LunaDownloadMg
         [ "$cur" = "$STOCK_DLMGR_MD5" ] || echo "NOTE: backed up a non-stock LunaDownloadMgr ($cur) as the uninstall restore point."
     fi
 fi
-cp -f "$SRC/$DL_FILE" /usr/bin/LunaDownloadMgr
-chmod 0750 /usr/bin/LunaDownloadMgr
+# same-dir temp + mv: never cp over the running binary
+cp -f "$SRC/$DL_FILE" /usr/bin/LunaDownloadMgr.tls13-new
+chmod 0750 /usr/bin/LunaDownloadMgr.tls13-new
+mv -f /usr/bin/LunaDownloadMgr.tls13-new /usr/bin/LunaDownloadMgr
 
 EOF
 else
@@ -1876,41 +1880,17 @@ cat >> "$B7/control/postinst" <<'EOF'
 n=$(grep -c 'BEGIN CERTIFICATE' /etc/ssl/certs/ca-certificates.crt 2>/dev/null); [ -z "$n" ] && n=0
 [ "$n" -lt 50 ] && echo "WARNING: stale CA bundle ($n certs) -- install a current Mozilla ca-certificates ipk (downloads won't validate modern certs otherwise)."
 
-EOF
-if [ "$fam" = 3 ]; then
-cat >> "$B7/control/postinst" <<'EOF'
-# 4. restart the Download Manager upstart job so the change takes effect (no reboot)
-stop LunaDownloadMgr 2>/dev/null || true
-i=0; while [ $i -lt 8 ]; do ps=$(pidof LunaDownloadMgr 2>/dev/null); [ -z "$ps" ] && break; for p in $ps; do kill -9 $p 2>/dev/null; done; i=$((i+1)); sleep 1; done
-start LunaDownloadMgr 2>/dev/null || true
-EOF
-else
-cat >> "$B7/control/postinst" <<'EOF'
 # 4. Do NOT restart LunaDownloadMgr here. Killing it mid-batch aborts Preware's
 #    ipkgservice (LSMessageReply assert), which can stop a roll-up halfway. The new
 #    binary takes effect at the reboot from the feed's PostInstall/UpdateFlags.
-EOF
-fi
-cat >> "$B7/control/postinst" <<'EOF'
 exit 0
 EOF
 
 cat > "$B7/control/prerm" <<'EOF'
 #!/bin/sh
 mount -o remount,rw / 2>/dev/null || true
-EOF
-if [ "$fam" = 3 ]; then
-cat >> "$B7/control/prerm" <<'EOF'
-stop LunaDownloadMgr 2>/dev/null || true
-i=0; while [ $i -lt 8 ]; do ps=$(pidof LunaDownloadMgr 2>/dev/null); [ -z "$ps" ] && break; for p in $ps; do kill -9 $p 2>/dev/null; done; i=$((i+1)); sleep 1; done
-EOF
-else
-cat >> "$B7/control/prerm" <<'EOF'
 # No stop/start: restarting LunaDownloadMgr under Preware aborts its ipkgservice.
 # mv is safe over the running binary; stock takes over at the PostRemoveFlags reboot.
-EOF
-fi
-cat >> "$B7/control/prerm" <<'EOF'
 # Restore stock ONLY if we have the backup; otherwise the live LunaDownloadMgr is
 # our RPATH'd one and removing /usr/lib/ssl11dl would leave it unable to load its
 # libcurl (dead download service) -- so keep the lib in place.
@@ -1938,13 +1918,6 @@ cat >> "$B7/control/prerm" <<'EOF'
 else
     echo "WARNING: no LunaDownloadMgr.tls13-orig backup; keeping /usr/lib/ssl11dl so downloads keep working."
 fi
-EOF
-if [ "$fam" = 3 ]; then
-cat >> "$B7/control/prerm" <<'EOF'
-start LunaDownloadMgr 2>/dev/null || true
-EOF
-fi
-cat >> "$B7/control/prerm" <<'EOF'
 exit 0
 EOF
 chmod 0755 "$B7/control/postinst" "$B7/control/prerm"

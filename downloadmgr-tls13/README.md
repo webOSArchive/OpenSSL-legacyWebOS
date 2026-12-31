@@ -160,7 +160,9 @@ frozen — the `.so` is not rebuilt on-device), and it needs no change to the
 - Backs the stock daemon up to `/var/luna/LunaDownloadMgr.tls13-orig`; `prerm`
   restores it and removes `/usr/lib/ssl11dl`.
 - **Remove this package *before* `browser-tls13`** (same rule as `luna-tls13`).
-- No reboot needed — the postinst restarts the `LunaDownloadMgr` upstart job.
+- **Reboot after install or removal.** The scripts no longer restart `LunaDownloadMgr`: doing
+  that mid-batch aborts Preware's `ipkgservice`. (Phones: since 1.0.1. TouchPad: in
+  `build-ipks.sh` as 1.1.1, unreleased; the published 1.1.0 still restarts it, no reboot needed.)
 
 ## Hardware validation (topaz, webOS 3.0.5)
 
