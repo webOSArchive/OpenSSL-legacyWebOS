@@ -304,6 +304,7 @@ MAINT="WebOS Internals <support@webos-internals.org>"
 TLSVER="1.1.2"   # browser-tls13: 1.1.2 ssl11 OpenSSL rebuilt with ARM NEON bulk crypto (bsaes AES / sha-neon / poly1305-neon / ChaCha20) on top of the existing ecp_nistz256+bn_mul_mont handshake asm -- see build-openssl.sh; still 1.1.1w, ABI 0x5000002 unchanged. 1.1.1: app-layout + robust backup / safe teardown
 NTPVER="2.0.1"   # ntpdate-sync: app-layout
 CURLVER="1.0.1"  # curl-tls13: modern curl as /usr/bin/curl11 AND /usr/bin/curl (stock backed up); CA bundle defaulted
+LUNAVER_PHONE="1.1.5"  # luna-tls13 on webOS 2.x: 1.1.5 preloads libluna_tls13_env.so, which removes our launcher additions from LunaSysMgr's own env once ld.so has used them. Fixes app REMOVAL after any PDK app has run: stock launchNativeProcess() leaves LD_PRELOAD=libpvrtc.so set in LunaSysMgr, and with our leaked LD_BIND_NOW=1 the directly spawned `ipkg remove` died at load (127), so the app vanished from the launcher but stayed installed. See luna-env-scrub.c. Also refuses to install on anything but webOS 2.2.4. 3.x stays on LUNAVER.
 LUNAVER="1.1.4"  # luna-tls13: 1.1.4 (webOS 2.x): ship a /usr/bin/jailer env-scrub wrapper so PDK ("Linux binary") apps launch again on the phones. webOS 2.x has NO setcpushares-pdk -- LunaSysMgr launches PDK apps straight through jailer and composes the child env with LD_PRELOAD=libpvrtc.so, passing our leaked LD_BIND_NOW=1 through; eager binding makes libpvrtc's undefined NApp_* fatal, so jailer dies at exec (127) before the jail is built and the app binary is never run (applicationManager/launch still returns a processId -- the death is in the child). Hardware-proven on a Pre 3 (mantaray 2.2.4): the composed env kills jailer, the same env minus LD_BIND_NOW launches the app, and the wrapper restores launching under the full TLS stack. Same fix shape as the 3.x wrappers, different spawn helper (3.x reaches jailer via setcpushares-pdk, which already scrubs, so 3.x needs no jailer wrapper). ALSO un-gates the existing setcpushares-task wrapper to webOS 2.x: tracing the real spawn on a Pre 3 showed the App-Manager install path there is composed with the SAME {LD_PRELOAD=libpvrtc.so + leaked LD_BIND_NOW=1} env as on LunaCE, so /bin/sh dies at exec and App-Manager installs (WOSQI, Preware installSvc) fail with FAILED_IPKG_INSTALL -- terminal rather than the 3.0.5 wedge, but equally ours. Preware's default installCli path (ipkgservice, clean env) was never affected, which is why this went unnoticed. 3.x behaviour is byte-unchanged; only the fam gate moved. 1.1.3: ship a setcpushares-task env-scrub wrapper so App-Manager installs/removes (Preware installSvc/replaceSvc, WOSQI) work again. LunaSysMgr drives them via `setcpushares-task ApplicationInstallerUtility -c install ...`; setcpushares-task is a /bin/sh script, and on LunaCE the install child's env is composed with LD_PRELOAD=libpvrtc.so while our leaked LD_BIND_NOW=1 forces eager binding of libpvrtc's undefined NApp_* -> /bin/sh dies at exec (exit 127/status 32512), the install FAILS, com.palm.appinstaller drops the connection, and Preware's luna-send blocks forever ("stuck IPKG lock"/wedge). Same fix shape as setcpushares-pdk (a DIFFERENT cpu-shares helper -- pdk=app launch, task=install): static wrapper installed AS setcpushares-task (stock script -> .real) strips the tls13 additions (LD_BIND_NOW + ssl11 preload/libpath) and execs the real script; scrubbed env propagates to the whole install subtree. Hardware-proven: composed env {LD_BIND_NOW=1, LD_PRELOAD=libpvrtc.so}, wrapper -> install runs to SUCCESS. 1.1.2: ship a setcpushares-pdk env-scrub wrapper so PDK apps (QupZilla / the nizovn Qt5-glibc stack) launch again. Every PDK app is spawned by LunaSysMgr through /usr/sbin/setcpushares-pdk and inherits the launcher ssl11 env; under LunaCE the leaked LD_BIND_NOW=1 is FATAL (LunaCE PDK child env preloads libpvrtc.so, whose lazily-unresolved NApp_* symbols become eager-bind errors -> /bin/sh dies at exec, exit 127, app never starts), and under stock Luna the leaked libssl_compat.so LD_PRELOAD crashes nizovn-glibc apps. The wrapper (installed AS setcpushares-pdk, stock script moved to .real) strips ONLY the tls13 additions and execs the real script; static ELF because a shell scrub cannot outrun an env that kills /bin/sh itself. luna-tls13: app WebKit (LunaSysMgr/WebAppMgr) -> ssl11; needs browser-tls13. 1.1.1: ship a media-pipeline env-scrub wrapper so HTML5 media (Pandora/Plex/drPodder AND stock Music) plays RELIABLY. The forked media worker inherits WebAppMgr's ssl11 env but never needed OpenSSL (local files; http via libsoup->gnutls), and that inherited stack corrupts its teardown -> media wedged after ~1 song (next worker dies at init, play goes no-op until a Luna restart). The wrapper (installed AS /usr/bin/media-pipeline) restores the stock env and execs the real binary, moved to .real and given its own LS2 role. SUPERSEDES 1.1.0's LD_BIND_NOW-only fix, which only unmasked this deeper wedge. Wrapper install is independent of the launcher patch, so it also fixes 1.1.0 installs on upgrade. 1.1.0: + LD_BIND_NOW=1 (first-worker lazy-binding crash across the 0.9.8->1.1 shim).
 MAILVER="1.3.2"  # mail-tls13: mojomail (EAS/IMAP/POP/SMTP) -> purpose-built libcurl (vs OpenSSL 1.1, CA bundle baked in) + OWN superset shim + ssl11 + LD_BIND_NOW launchers; needs browser-tls13 installed + curl-mail/ (see BUILDING.md). 1.3.2: Gmail (and any ECDSA-leaf server) IMAP/POP fix -- libpalmsocket (0.9.8-built, on 1.1 via our shim) mis-verifies ECDSA leaf certs as "self signed" (X509_V_ERR=18 -> err 4010); ship /usr/lib/ssl11mail/mailssl.cnf + inject OPENSSL_CONF into the imap/pop/smtp launchers to force TLS 1.2 + RSA cert (keeps full validation; eas untouched -- it verifies via libcurl). Upgrade-safe: injects OPENSSL_CONF even on launchers a prior mail-tls13 already patched. 1.3.1: split the mojomail-imap tag patch out into its own org.webosinternals.mojomail-imap-tagfix package (take-or-leave). 1.3.0: full EAS+IMAP+SMTP proven (LD_BIND_NOW eager binding fixes intermittent ld.so SIGSEGV). 1.2.0: EAS (shim CONF_modules_free + SSL_CTX_get_ex_new_index; libcurl --with-ca-bundle)
 IMAPTAGVER="1.0.0"  # mojomail-imap-tagfix: standalone 1-byte patch of /usr/bin/mojomail-imap IMAP tag prefix ~A->AA so strict servers (Fastmail) accept it (see mojomail-changes.md). Independent of the TLS stack; take-or-leave.
@@ -758,6 +759,7 @@ if want luna; then
 CROSSGCC=/opt/PalmPDK/arm-gcc/bin/arm-none-linux-gnueabi-gcc
 for dev in $DEVICES; do
 fam="$(dev_webos "$dev")"; PRODUCT="$(dev_product "$dev")"
+LV="$LUNAVER"; if [ "$fam" = 2 ]; then LV="$LUNAVER_PHONE"; fi
 # luna-tls13 needs NO per-board content: the webOS 2.x build is a launcher patch with no
 # payload (verified byte-identical across mantaray/broadway/roadrunner), and only webOS 3.x
 # ships the LunaCE env-scrub wrappers. So the phone bundle is just the fam=2 build.
@@ -846,6 +848,11 @@ else
     exit 1
 fi
 chmod 0644 "$F4/jailer.wrap"
+# Launcher-env scrub library (see luna-env-scrub.c). Prebuilt only: it must not pick up
+# symbols newer than the device's glibc 2.8. Rebuild command is in luna-env-scrub.c.
+[ -f "$BASE/luna-env-scrub.bin" ] || { echo "ERROR: $BASE/luna-env-scrub.bin missing" >&2; exit 1; }
+cp -f "$BASE/luna-env-scrub.bin" "$F4/libluna_tls13_env.so"
+chmod 0644 "$F4/libluna_tls13_env.so"
 fi  # fam=2 : PDK-launch (jailer) env-scrub wrapper payload
 # luna-tls13 control text differs by family (3.x mentions the wrappers).
 if [ "$fam" = 3 ]; then
@@ -853,10 +860,10 @@ if [ "$fam" = 3 ]; then
   LUNA_FULL="Routes the app WebKit host (LunaSysMgr/WebAppMgr) through the OpenSSL 1.1.1w stack under /usr/lib/ssl11 so in-app HTTPS (Mojo/Enyo XHR, enyo.WebService) negotiates TLS 1.2/1.3. On webOS 3.0.5 (LunaCE) it also installs env-scrub wrappers (media-pipeline at /usr/bin, setcpushares-pdk and setcpushares-task at /usr/sbin) so HTML5 media, PDK apps and App-Manager installs keep working under the ssl11 launcher env. REQUIRES org.webosinternals.browser-tls13 (provides /usr/lib/ssl11). Edits the LunaSysMgr upstart launcher; REBOOT after install. Recovery: novacomd survives a UI failure -- restore /var/luna/LunaSysMgr.tls13-orig to /etc/event.d/LunaSysMgr and reboot."
 else
   LUNA_DESC="Modern TLS 1.2/1.3 for webOS apps (Mojo/Enyo WebKit) on $PRODUCT"
-  LUNA_FULL="Routes the app WebKit host (LunaSysMgr) through the OpenSSL 1.1.1w stack under /usr/lib/ssl11 so in-app HTTPS (Mojo/Enyo XHR, enyo.WebService) negotiates TLS 1.2/1.3. It also installs env-scrub wrappers (jailer at /usr/bin, setcpushares-task at /usr/sbin) so PDK apps (Linux-binary apps) keep launching and App-Manager installs/removes (Preware, WOSQI) keep working under the ssl11 launcher env. REQUIRES org.webosinternals.browser-tls13 (provides /usr/lib/ssl11). Edits the LunaSysMgr upstart launcher; REBOOT after install. Recovery: novacomd survives a UI failure -- restore /var/luna/LunaSysMgr.tls13-orig to /etc/event.d/LunaSysMgr and reboot."
+  LUNA_FULL="Routes the app WebKit host (LunaSysMgr) through the OpenSSL 1.1.1w stack under /usr/lib/ssl11 so in-app HTTPS (Mojo/Enyo XHR, enyo.WebService) negotiates TLS 1.2/1.3. It also installs env-scrub wrappers (jailer at /usr/bin, setcpushares-task at /usr/sbin) so PDK apps (Linux-binary apps) keep launching and App-Manager installs (Preware, WOSQI) keep working under the ssl11 launcher env, plus a small preload library that cleans that env inside LunaSysMgr so apps can still be removed after a PDK app has run. REQUIRES org.webosinternals.browser-tls13 (provides /usr/lib/ssl11). Edits the LunaSysMgr upstart launcher; REBOOT after install. Recovery: novacomd survives a UI failure -- restore /var/luna/LunaSysMgr.tls13-orig to /etc/event.d/LunaSysMgr and reboot."
 fi
 cat > "$APPDIR4/appinfo.json" <<EOF
-{ "title":"Luna TLS 1.3", "id":"$ID4", "version":"$LUNAVER", "vendor":"WebOS Internals",
+{ "title":"Luna TLS 1.3", "id":"$ID4", "version":"$LV", "vendor":"WebOS Internals",
   "type":"web", "main":"index.html", "icon":"icon.png", "removable":true,
   "noWindow":true, "visible":false }
 EOF
@@ -865,7 +872,7 @@ echo "$PNG_B64" | base64 -d > "$APPDIR4/icon.png"
 
 cat > "$B4/control/control" <<EOF
 Package: $ID4
-Version: $LUNAVER
+Version: $LV
 Architecture: $ARCH
 Maintainer: $MAINT
 Description: $LUNA_DESC
@@ -882,6 +889,21 @@ cat > "$B4/control/postinst" <<EOF
 #!/bin/sh
 PID="$ID4"
 EOF
+if [ "$fam" = 2 ]; then
+cat >> "$B4/control/postinst" <<EOF
+EXPECT_OSVER="$(dev_osver "$dev")"
+EOF
+cat >> "$B4/control/postinst" <<'EOF'
+# webOS-BUILD guard (before anything is touched): this package edits the 2.2.4 LunaSysMgr
+# launcher and wraps 2.2.4 helpers. Until 1.1.5 only browser-tls13's own guard kept it off
+# other versions, indirectly, through the /usr/lib/ssl11 check below.
+osv=$(sed -n 's/^PRODUCT_VERSION_STRING=.* \([0-9][0-9.]*\)$/\1/p' /etc/palm-build-info 2>/dev/null | head -n 1)
+if [ "$osv" != "$EXPECT_OSVER" ]; then
+    echo "luna-tls13 ERROR: this package is for webOS $EXPECT_OSVER phones; this device reports webOS ${osv:-unknown}. Not patching."
+    exit 1
+fi
+EOF
+fi  # fam=2 : webOS-build guard
 cat >> "$B4/control/postinst" <<'EOF'
 [ -z "$IPKG_OFFLINE_ROOT" ] && IPKG_OFFLINE_ROOT=/media/cryptofs/apps
 mount -o remount,rw / 2>/dev/null || true
@@ -1091,6 +1113,43 @@ else
     fi
 fi
 # ---- end jailer fix ------------------------------------------------------------
+
+# ---- launcher-env scrub library ----
+# Removes our LD_* additions from LunaSysMgr's own env after ld.so has used them, so
+# nothing it spawns inherits them. Needed for app REMOVAL, which runs ipkg directly and
+# so is not covered by the wrappers above. Runs BEFORE the launcher "already patched"
+# short-circuit so 1.1.x installs get it on upgrade. Works on a stock or patched
+# launcher: it only adds one entry to the LD_PRELOAD line. A missing library is not
+# fatal (ld.so ignores a preload it cannot open).
+ES=/usr/lib/libluna_tls13_env.so
+ESP=""
+for R in "$IPKG_OFFLINE_ROOT" /media/cryptofs/apps /var ""; do
+    f="$R/usr/palm/applications/$PID/files/libluna_tls13_env.so"
+    [ -f "$f" ] && { ESP="$f"; break; }
+done
+if [ -z "$ESP" ]; then
+    echo "luna-tls13 WARNING: env-scrub library payload not found -- app removal fix NOT applied."
+# temp + mv: never write over a library the running LunaSysMgr has mapped
+elif cp -f "$ESP" "$ES.new" && chmod 755 "$ES.new" && mv -f "$ES.new" "$ES"; then
+    if grep -q 'libluna_tls13_env.so' "$L"; then
+        echo "luna-tls13: env-scrub library refreshed."
+    else
+        mkdir -p /var/luna 2>/dev/null
+        [ -f /var/luna/LunaSysMgr.tls13-orig ] || cp -p "$L" /var/luna/LunaSysMgr.tls13-orig
+        awk '/export LD_PRELOAD="/ { sub(/"[ \t]*$/, " /usr/lib/libluna_tls13_env.so\"") } { print }' \
+            "$L" > /tmp/lsm.es.$$ && [ -s /tmp/lsm.es.$$ ] && cat /tmp/lsm.es.$$ > "$L"
+        rm -f /tmp/lsm.es.$$
+        if grep -q 'libluna_tls13_env.so' "$L"; then
+            echo "luna-tls13: installed env-scrub library (app removal works after PDK apps have run). REBOOT to apply."
+        else
+            echo "luna-tls13 WARNING: LD_PRELOAD line not found -- app removal fix NOT applied."
+        fi
+    fi
+else
+    rm -f "$ES.new"
+    echo "luna-tls13 WARNING: could not install $ES -- app removal fix NOT applied."
+fi
+# ---- end launcher-env scrub library --------------------------------------------
 EOF
 fi  # fam=2 : PDK-launch (jailer) env-scrub wrapper postinst block
 cat >> "$B4/control/postinst" <<'EOF'
@@ -1189,6 +1248,11 @@ elif [ -f /var/luna/jailer.tls13-orig ]; then
     cp -f /var/luna/jailer.tls13-orig "$J"; chmod 755 "$J"
 fi
 rm -f /var/luna/jailer.tls13-orig
+
+# take the env-scrub library out of the launcher, then delete it.
+awk '/export LD_PRELOAD="/ { gsub(/ \/usr\/lib\/libluna_tls13_env.so/, "") } { print }' \
+    "$L" > /tmp/lsm.ues.$$ && [ -s /tmp/lsm.ues.$$ ] && cat /tmp/lsm.ues.$$ > "$L"
+rm -f /tmp/lsm.ues.$$ /usr/lib/libluna_tls13_env.so
 EOF
 fi  # fam=2 : PDK-launch (jailer) env-scrub wrapper prerm restore
 cat >> "$B4/control/prerm" <<'EOF'
@@ -1209,7 +1273,7 @@ fi
 exit 0
 EOF
 chmod 0755 "$B4/control/postinst" "$B4/control/prerm"
-pack "$B4" "${ID4}_${LUNAVER}_${ARCH}.ipk" "$OUT/$(tgt_outdir "$dev")"
+pack "$B4" "${ID4}_${LV}_${ARCH}.ipk" "$OUT/$(tgt_outdir "$dev")"
 done  # for dev in $DEVICES
 fi  # want luna
 
